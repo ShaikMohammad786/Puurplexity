@@ -42,6 +42,17 @@ export default function Dashboard() {
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const sourcesRef = useRef<{ title: string; url: string; snippet?: string }[]>([])
 
+  // Use a ref to track the active conversation ID to avoid stale closures in handleAsk
+  const activeConvRef = useRef<string | null>(null)
+
+  // AbortController ref for stopping streams
+  const abortRef = useRef<AbortController | null>(null)
+
+  // Keep the ref in sync with state
+  useEffect(() => {
+    activeConvRef.current = activeConversationId
+  }, [activeConversationId])
+
   // Load conversations on mount
   useEffect(() => {
     loadConversations()
@@ -66,8 +77,8 @@ export default function Dashboard() {
     try {
       const data = await fetchConversation(id)
       setActiveConversationId(id)
+      activeConvRef.current = id
 
-      // Parse messages — try to extract follow-ups from assistant messages
       const parsed: Message[] = (data.messages || []).map((msg: any) => {
         if (msg.role === 'Assistant') {
           const { answer, followUps } = parseResponse(msg.content)
@@ -87,6 +98,7 @@ export default function Dashboard() {
       setConversations(prev => prev.filter(c => c.id !== id))
       if (activeConversationId === id) {
         setActiveConversationId(null)
+        activeConvRef.current = null
         setMessages([])
       }
     } catch (err) {
@@ -95,10 +107,39 @@ export default function Dashboard() {
   }
 
   function handleNewThread() {
+    // Abort any in-progress stream
+    if (abortRef.current) {
+      abortRef.current.abort()
+      abortRef.current = null
+    }
+
+    // Clear all state
     setActiveConversationId(null)
+    activeConvRef.current = null
     setMessages([])
     setStreamedAnswer('')
     setStreamedSources([])
+    setIsAsking(false)
+  }
+
+  function handleStop() {
+    if (abortRef.current) {
+      abortRef.current.abort()
+      abortRef.current = null
+    }
+    setIsAsking(false)
+
+    // Keep whatever was streamed so far as the final answer
+    if (streamedAnswer) {
+      const { answer } = parseResponse(streamedAnswer)
+      setMessages(prev => [...prev, {
+        content: answer,
+        role: 'Assistant',
+        sources: sourcesRef.current.length > 0 ? sourcesRef.current : undefined,
+      }])
+      setStreamedAnswer('')
+      setStreamedSources([])
+    }
   }
 
   // Parse LLM response (may be JSON with answer + followups)
@@ -130,7 +171,13 @@ export default function Dashboard() {
     setMessages(prev => [...prev, userMessage])
 
     let fullText = ''
-    let convId = activeConversationId
+
+    // Read from ref (not state) to get the latest value and avoid stale closures
+    let convId = activeConvRef.current
+
+    // Create a new AbortController for this request
+    const controller = new AbortController()
+    abortRef.current = controller
 
     try {
       const streamFn = convId ? streamFollowUp : streamAsk
@@ -138,7 +185,7 @@ export default function Dashboard() {
       await streamFn(
         query,
         convId!,
-        // onChunk — receives full accumulated text
+        // onChunk
         (text: string) => {
           fullText = text
           setStreamedAnswer(text)
@@ -152,7 +199,10 @@ export default function Dashboard() {
         (id: string) => {
           convId = id
           setActiveConversationId(id)
-        }
+          activeConvRef.current = id
+        },
+        // abort signal
+        controller.signal
       )
 
       // Streaming complete — parse the final response
@@ -172,15 +222,20 @@ export default function Dashboard() {
       // Refresh conversation list
       await loadConversations()
 
-    } catch (err) {
+    } catch (err: any) {
+      if (err.name === 'AbortError') {
+        // User stopped the stream — already handled in handleStop
+        return
+      }
       console.error('Failed to ask:', err)
       setMessages(prev => [...prev, {
         content: 'Sorry, something went wrong. Please try again.',
         role: 'Assistant',
       }])
+    } finally {
+      abortRef.current = null
+      setIsAsking(false)
     }
-
-    setIsAsking(false)
   }
 
   const isHome = !activeConversationId && messages.length === 0
@@ -232,6 +287,7 @@ export default function Dashboard() {
               <SearchBar
                 onSubmit={handleAsk}
                 loading={isAsking}
+                onStop={handleStop}
                 autoFocus
               />
 
@@ -340,6 +396,7 @@ export default function Dashboard() {
                 <SearchBar
                   onSubmit={handleAsk}
                   loading={isAsking}
+                  onStop={handleStop}
                   placeholder="Ask a follow-up..."
                 />
               </div>

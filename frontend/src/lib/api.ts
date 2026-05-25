@@ -36,7 +36,8 @@ async function handleStream(
   body: Record<string, unknown>,
   onChunk: (text: string) => void,
   onSources: (sources: any[]) => void,
-  onConversationId: (id: string) => void
+  onConversationId: (id: string) => void,
+  signal?: AbortSignal
 ) {
   const headers = await getAuthHeader()
 
@@ -47,6 +48,7 @@ async function handleStream(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
+    signal,
   })
 
   if (!res.ok) throw new Error('Stream request failed')
@@ -56,51 +58,59 @@ async function handleStream(
   let buffer = ''
   let sourcesParsed = false
 
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
 
-    const chunk = decoder.decode(value, { stream: true })
-    buffer += chunk
+      const chunk = decoder.decode(value, { stream: true })
+      buffer += chunk
 
-    // Check if we've hit the <SOURCES> tag
-    const sourcesStart = buffer.indexOf('<SOURCES>')
-    if (sourcesStart === -1) {
-      // No sources tag yet — send all text as chunks
-      onChunk(buffer)
-    } else if (!sourcesParsed) {
-      // Send text before <SOURCES>
-      onChunk(buffer.substring(0, sourcesStart))
+      // Check if we've hit the <SOURCES> tag
+      const sourcesStart = buffer.indexOf('<SOURCES>')
+      if (sourcesStart === -1) {
+        // No sources tag yet — send all text as chunks
+        onChunk(buffer)
+      } else if (!sourcesParsed) {
+        // Send text before <SOURCES>
+        onChunk(buffer.substring(0, sourcesStart))
 
-      // Try to parse sources
-      const sourcesEnd = buffer.indexOf('</SOURCES>')
-      if (sourcesEnd !== -1) {
-        const sourcesJson = buffer.substring(sourcesStart + 9, sourcesEnd)
-        try {
-          const sources = JSON.parse(sourcesJson)
-          onSources(sources)
-        } catch {
-          onSources([])
+        // Try to parse sources
+        const sourcesEnd = buffer.indexOf('</SOURCES>')
+        if (sourcesEnd !== -1) {
+          const sourcesJson = buffer.substring(sourcesStart + 9, sourcesEnd)
+          try {
+            const sources = JSON.parse(sourcesJson)
+            onSources(sources)
+          } catch {
+            onSources([])
+          }
+          sourcesParsed = true
         }
-        sourcesParsed = true
-      }
 
-      // Try to parse conversation ID
-      const convStart = buffer.indexOf('<CONVERSATION_ID>')
-      const convEnd = buffer.indexOf('</CONVERSATION_ID>')
-      if (convStart !== -1 && convEnd !== -1) {
-        const convId = buffer.substring(convStart + 17, convEnd).trim()
-        onConversationId(convId)
-      }
-    } else {
-      // Sources already parsed, check for conversation ID
-      const convStart = buffer.indexOf('<CONVERSATION_ID>')
-      const convEnd = buffer.indexOf('</CONVERSATION_ID>')
-      if (convStart !== -1 && convEnd !== -1) {
-        const convId = buffer.substring(convStart + 17, convEnd).trim()
-        onConversationId(convId)
+        // Try to parse conversation ID
+        const convStart = buffer.indexOf('<CONVERSATION_ID>')
+        const convEnd = buffer.indexOf('</CONVERSATION_ID>')
+        if (convStart !== -1 && convEnd !== -1) {
+          const convId = buffer.substring(convStart + 17, convEnd).trim()
+          onConversationId(convId)
+        }
+      } else {
+        // Sources already parsed, check for conversation ID
+        const convStart = buffer.indexOf('<CONVERSATION_ID>')
+        const convEnd = buffer.indexOf('</CONVERSATION_ID>')
+        if (convStart !== -1 && convEnd !== -1) {
+          const convId = buffer.substring(convStart + 17, convEnd).trim()
+          onConversationId(convId)
+        }
       }
     }
+  } catch (err: any) {
+    if (err.name === 'AbortError') {
+      reader.cancel()
+      return
+    }
+    throw err
   }
 }
 
@@ -109,11 +119,12 @@ export async function streamAsk(
   conversationId: string | null,
   onChunk: (text: string) => void,
   onSources: (sources: any[]) => void,
-  onConversationId: (id: string) => void
+  onConversationId: (id: string) => void,
+  signal?: AbortSignal
 ) {
   const body: Record<string, unknown> = { query }
   if (conversationId) body.conversationId = conversationId
-  await handleStream('/perplexity_ask', body, onChunk, onSources, onConversationId)
+  await handleStream('/perplexity_ask', body, onChunk, onSources, onConversationId, signal)
 }
 
 export async function streamFollowUp(
@@ -121,13 +132,15 @@ export async function streamFollowUp(
   conversationId: string,
   onChunk: (text: string) => void,
   onSources: (sources: any[]) => void,
-  onConversationId: (id: string) => void
+  onConversationId: (id: string) => void,
+  signal?: AbortSignal
 ) {
   await handleStream(
     '/perplexity_ask/followups',
     { query, conversationId },
     onChunk,
     onSources,
-    onConversationId
+    onConversationId,
+    signal
   )
 }

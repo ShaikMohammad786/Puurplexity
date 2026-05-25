@@ -3,11 +3,12 @@ import { useState, useRef, useEffect } from 'react'
 interface SearchBarProps {
   onSubmit: (query: string) => void
   loading: boolean
+  onStop?: () => void
   placeholder?: string
   autoFocus?: boolean
 }
 
-export default function SearchBar({ onSubmit, loading, placeholder = "Ask anything...", autoFocus = false }: SearchBarProps) {
+export default function SearchBar({ onSubmit, loading, onStop, placeholder = "Ask anything...", autoFocus = false }: SearchBarProps) {
   const [value, setValue] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
@@ -52,24 +53,35 @@ export default function SearchBar({ onSubmit, loading, placeholder = "Ask anythi
           disabled={loading}
           className="search-textarea flex-1 text-[15px] leading-relaxed placeholder:text-[#555] disabled:opacity-50"
         />
-        <button
-          onClick={handleSubmit}
-          disabled={!value.trim() || loading}
-          className={`flex-shrink-0 w-9 h-9 rounded-full flex items-center justify-center transition-all ${
-            value.trim() && !loading
-              ? 'bg-[#20B8CD] hover:bg-[#1aa3b5] text-white shadow-md shadow-[#20B8CD]/20'
-              : 'bg-[#333] text-[#666]'
-          }`}
-        >
-          {loading ? (
-            <div className="w-4 h-4 border-2 border-[#666] border-t-white rounded-full animate-spin" />
-          ) : (
+
+        {loading ? (
+          /* Stop button */
+          <button
+            onClick={onStop}
+            className="flex-shrink-0 w-9 h-9 rounded-full flex items-center justify-center transition-all bg-[#333] hover:bg-red-500/20 text-[#888] hover:text-red-400 border border-[#444] hover:border-red-500/40"
+            title="Stop generating"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="6" y="6" width="12" height="12" rx="2" />
+            </svg>
+          </button>
+        ) : (
+          /* Submit button */
+          <button
+            onClick={handleSubmit}
+            disabled={!value.trim()}
+            className={`flex-shrink-0 w-9 h-9 rounded-full flex items-center justify-center transition-all ${
+              value.trim()
+                ? 'bg-[#20B8CD] hover:bg-[#1aa3b5] text-white shadow-md shadow-[#20B8CD]/20'
+                : 'bg-[#333] text-[#666]'
+            }`}
+          >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <line x1="5" y1="12" x2="19" y2="12" />
               <polyline points="12 5 19 12 12 19" />
             </svg>
-          )}
-        </button>
+          </button>
+        )}
       </div>
     </div>
   )
